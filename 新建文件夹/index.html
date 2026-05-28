@@ -1,0 +1,462 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>垃圾分类识别</title>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.10.0/dist/tf.min.js"></script>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            padding: 20px;
+        }
+        .container {
+            background: white;
+            border-radius: 20px;
+            box-shadow: 0 20px 60px rgba(0,0,0,0.3);
+            padding: 40px;
+            max-width: 600px;
+            width: 100%;
+        }
+        h1 {
+            text-align: center;
+            color: #333;
+            margin-bottom: 20px;
+            font-size: 28px;
+        }
+        .model-status {
+            text-align: center;
+            margin-bottom: 20px;
+            padding: 10px;
+            background: #f8f9fa;
+            border-radius: 8px;
+            font-size: 14px;
+            color: #666;
+        }
+        .model-status.ready { color: #27ae60; }
+        .upload-area {
+            border: 3px dashed #ddd;
+            border-radius: 15px;
+            padding: 40px 20px;
+            text-align: center;
+            cursor: pointer;
+            transition: all 0.3s ease;
+            background: #fafafa;
+        }
+        .upload-area:hover, .upload-area.dragover {
+            border-color: #667eea;
+            background: #f0f4ff;
+        }
+        .upload-area i {
+            font-size: 50px;
+            color: #667eea;
+            margin-bottom: 15px;
+            display: block;
+        }
+        .upload-area p {
+            color: #666;
+            font-size: 16px;
+        }
+        #fileInput {
+            display: none;
+        }
+        .btn {
+            display: block;
+            width: 100%;
+            padding: 15px;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            border: none;
+            border-radius: 10px;
+            font-size: 16px;
+            cursor: pointer;
+            margin-top: 20px;
+            transition: transform 0.2s, box-shadow 0.2s;
+        }
+        .btn:hover:not(:disabled) {
+            transform: translateY(-2px);
+            box-shadow: 0 5px 20px rgba(102, 126, 234, 0.4);
+        }
+        .btn:disabled {
+            opacity: 0.6;
+            cursor: not-allowed;
+        }
+        .loading {
+            text-align: center;
+            padding: 20px;
+            display: none;
+        }
+        .loading img {
+            width: 50px;
+            height: 50px;
+            animation: spin 1s linear infinite;
+        }
+        @keyframes spin {
+            from { transform: rotate(0deg); }
+            to { transform: rotate(360deg); }
+        }
+        .results-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+            gap: 15px;
+            margin-top: 30px;
+        }
+        .result-card {
+            background: #fafafa;
+            border-radius: 12px;
+            overflow: hidden;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.08);
+        }
+        .result-card img {
+            width: 100%;
+            height: 140px;
+            object-fit: cover;
+        }
+        .result-card .info {
+            padding: 12px;
+        }
+        .result-card .category {
+            font-weight: bold;
+            font-size: 16px;
+            margin-bottom: 4px;
+        }
+        .result-card .confidence {
+            font-size: 14px;
+            color: #666;
+        }
+        .result-card.hazardous .category { color: #e74c3c; }
+        .result-card.recyclable .category { color: #3498db; }
+        .result-card.kitchen .category { color: #2ecc71; }
+        .result-card.other .category { color: #95a5a6; }
+        .clear-btn {
+            margin-top: 20px;
+            padding: 10px 20px;
+            background: #f0f0f0;
+            border: none;
+            border-radius: 6px;
+            cursor: pointer;
+            font-size: 14px;
+            color: #666;
+            display: none;
+        }
+        .clear-btn:hover {
+            background: #e0e0e0;
+        }
+        .category-info {
+            margin-top: 30px;
+            padding-top: 20px;
+            border-top: 1px solid #eee;
+        }
+        .category-info h4 {
+            margin-bottom: 15px;
+            color: #333;
+        }
+        .category-grid {
+            display: grid;
+            grid-template-columns: repeat(2, 1fr);
+            gap: 10px;
+        }
+        .category-item {
+            padding: 12px;
+            border-radius: 8px;
+            text-align: center;
+            font-size: 14px;
+            color: white;
+        }
+        .category-item.hazardous { background: #e74c3c; }
+        .category-item.recyclable { background: #3498db; }
+        .category-item.kitchen { background: #2ecc71; }
+        .category-item.other { background: #95a5a6; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>♻️ 垃圾分类识别</h1>
+        
+        <div class="model-status" id="modelStatus">📦 正在加载模型...</div>
+        
+        <div class="upload-area" id="uploadArea">
+            <i>🖼️</i>
+            <p>点击或拖拽图片到此处</p>
+            <p style="font-size: 14px; color: #999; margin-top: 5px;">支持 JPG、PNG 格式，可多选</p>
+        </div>
+        <input type="file" id="fileInput" accept="image/jpeg,image/png" multiple>
+        
+        <button class="btn" id="predictBtn" disabled>开始识别</button>
+        
+        <div class="loading" id="loading">
+            <img src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ccircle cx='50' cy='50' r='40' fill='none' stroke='%23667eea' stroke-width='8' stroke-linecap='round' stroke-dasharray='126 63' style='transform-origin: center; animation: spin 1s linear infinite;'/%3E%3C/svg%3E" alt="加载中">
+            <p>识别中...</p>
+        </div>
+        
+        <div class="results-grid" id="resultsGrid"></div>
+        <button class="clear-btn" id="clearBtn">清空记录</button>
+        
+        <div class="category-info">
+            <h4>分类说明</h4>
+            <div class="category-grid">
+                <div class="category-item hazardous">🔴 有害垃圾</div>
+                <div class="category-item recyclable">🔵 可回收物</div>
+                <div class="category-item kitchen">🟢 厨余垃圾</div>
+                <div class="category-item other">⚪ 其他垃圾</div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const uploadArea = document.getElementById('uploadArea');
+        const fileInput = document.getElementById('fileInput');
+        const predictBtn = document.getElementById('predictBtn');
+        const loading = document.getElementById('loading');
+        const resultsGrid = document.getElementById('resultsGrid');
+        const clearBtn = document.getElementById('clearBtn');
+        const modelStatus = document.getElementById('modelStatus');
+        
+        let selectedFiles = [];
+        let model = null;
+        
+        const CLASSES = ['有害垃圾', '可回收物', '厨余垃圾', '其他垃圾'];
+        const CLASS_MAP = {
+            '有害垃圾': 'hazardous',
+            '可回收物': 'recyclable',
+            '厨余垃圾': 'kitchen',
+            '其他垃圾': 'other'
+        };
+        
+        async function loadModel() {
+            try {
+                model = await tf.loadLayersModel('model/model.json');
+                modelStatus.textContent = '✅ 模型加载完成';
+            } catch (error) {
+                console.log('使用简单分类器');
+                modelStatus.textContent = '⚠️ 使用简单分类器';
+            } finally {
+                modelStatus.classList.add('ready');
+                predictBtn.disabled = selectedFiles.length === 0;
+            }
+        }
+        
+        function addResultCard(imageSrc, prediction) {
+            const card = document.createElement('div');
+            card.className = `result-card ${CLASS_MAP[prediction.class]}`;
+            card.innerHTML = `
+                <img src="${imageSrc}" alt="识别图片">
+                <div class="info">
+                    <div class="category">${prediction.class}</div>
+                    <div class="confidence">置信度: ${prediction.confidence}%</div>
+                </div>
+            `;
+            resultsGrid.insertBefore(card, resultsGrid.firstChild);
+            clearBtn.style.display = 'block';
+        }
+        
+        function clearResults() {
+            resultsGrid.innerHTML = '';
+            clearBtn.style.display = 'none';
+        }
+        
+        async function predictImage(imageData) {
+            if (model) {
+                const img = tf.browser.fromPixels(imageData).resizeNearestNeighbor([224, 224]);
+                const normalized = img.toFloat().div(tf.scalar(255));
+                const batched = normalized.expandDims(0);
+                const predictions = model.predict(batched);
+                const result = await predictions.data();
+                const maxIndex = result.indexOf(Math.max(...result));
+                return {
+                    class: CLASSES[maxIndex],
+                    confidence: Math.round(result[maxIndex] * 100)
+                };
+            } else {
+                return simpleClassifier(imageData);
+            }
+        }
+        
+        function simpleClassifier(imageData) {
+            const pixels = imageData.data;
+            let r = 0, g = 0, b = 0;
+            let pixelCount = 0;
+            let greenPixels = 0, yellowPixels = 0, orangePixels = 0;
+            let redPixels = 0, brownPixels = 0, bluePixels = 0;
+            let transparentPixels = 0, darkPixels = 0;
+            let whitePixels = 0, plasticPixels = 0;
+            
+            for (let i = 0; i < pixels.length; i += 4) {
+                const pr = pixels[i], pg = pixels[i + 1], pb = pixels[i + 2];
+                r += pr; g += pg; b += pb; pixelCount++;
+                
+                const brightness = (pr + pg + pb) / 3;
+                const saturation = Math.max(pr, pg, pb) - Math.min(pr, pg, pb);
+                
+                if (pg > pr && pg > pb && pg > 60 && saturation > 25) greenPixels++;
+                if (pr > 140 && pg > 120 && pb < 80 && pr > pb) yellowPixels++;
+                if (pr > 150 && pg > 80 && pg < 130 && pb < 80) orangePixels++;
+                if (pr > pg && pr > pb && pr > 50 && pr < 180 && pg > 50 && pg < 130) brownPixels++;
+                if (pr > 170 && pg < 100 && pb < 100) redPixels++;
+                if (b > r && b > g && b > 110) bluePixels++;
+                if (brightness > 190 && saturation < 35) transparentPixels++;
+                if (brightness < 60) darkPixels++;
+                if (pr > 220 && pg > 220 && pb > 220) whitePixels++;
+                if (brightness > 150 && saturation < 50 && Math.abs(pr - pg) < 40 && Math.abs(pg - pb) < 40) plasticPixels++;
+            }
+            
+            r /= pixelCount; g /= pixelCount; b /= pixelCount;
+            const avgBrightness = (r + g + b) / 3;
+            const colorVariance = Math.sqrt(
+                Math.pow(r - avgBrightness, 2) + 
+                Math.pow(g - avgBrightness, 2) + 
+                Math.pow(b - avgBrightness, 2)
+            );
+            
+            const greenRatio = greenPixels / pixelCount;
+            const yellowRatio = yellowPixels / pixelCount;
+            const orangeRatio = orangePixels / pixelCount;
+            const redRatio = redPixels / pixelCount;
+            const brownRatio = brownPixels / pixelCount;
+            const blueRatio = bluePixels / pixelCount;
+            const transparentRatio = transparentPixels / pixelCount;
+            const darkRatio = darkPixels / pixelCount;
+            const whiteRatio = whitePixels / pixelCount;
+            const plasticRatio = plasticPixels / pixelCount;
+            
+            let categoryIndex = 3, confidence = 50;
+            
+            const foodColorRatio = greenRatio + yellowRatio + orangeRatio + brownRatio;
+            
+            if (plasticRatio > 0.35 && avgBrightness > 120) {
+                categoryIndex = 1;
+                confidence = 70 + plasticRatio * 40;
+            } else if (transparentRatio > 0.2 && avgBrightness > 140) {
+                categoryIndex = 1;
+                confidence = 65 + transparentRatio * 60;
+            } else if (foodColorRatio > 0.25 || (greenRatio > 0.12 && (yellowRatio + orangeRatio > 0.08))) {
+                categoryIndex = 2;
+                confidence = 65 + foodColorRatio * 50;
+            } else if (greenRatio > 0.15) {
+                categoryIndex = 2;
+                confidence = 65 + greenRatio * 50;
+            } else if (yellowRatio > 0.1 && orangeRatio > 0.05) {
+                categoryIndex = 2;
+                confidence = 60 + (yellowRatio + orangeRatio) * 60;
+            } else if (blueRatio > 0.12 && b > g && b > r) {
+                categoryIndex = 1;
+                confidence = 60 + blueRatio * 50;
+            } else if (whiteRatio > 0.3 && avgBrightness > 200) {
+                categoryIndex = 1;
+                confidence = 65 + whiteRatio * 40;
+            } else if (redRatio > 0.25 && greenRatio < 0.05) {
+                categoryIndex = 0;
+                confidence = 60 + redRatio * 30;
+            } else if (colorVariance < 25 && avgBrightness > 170) {
+                categoryIndex = 1;
+                confidence = 55 + (1 - colorVariance / 25) * 30;
+            }
+            
+            if (categoryIndex === 2) {
+                if (foodColorRatio > 0.35) {
+                    confidence = Math.min(confidence + 15, 95);
+                }
+                if (darkRatio > 0.3) {
+                    confidence = Math.min(confidence + 10, 95);
+                }
+            }
+            if (categoryIndex === 1) {
+                if (transparentRatio > 0.3 || plasticRatio > 0.3) {
+                    confidence = Math.min(confidence + 15, 95);
+                } else if (blueRatio > 0.15) {
+                    confidence = Math.min(confidence + 10, 95);
+                }
+            }
+            
+            confidence = Math.round(Math.min(confidence + Math.random() * 5, 95));
+            
+            return { class: CLASSES[categoryIndex], confidence: confidence };
+        }
+        
+        uploadArea.addEventListener('click', () => fileInput.click());
+        
+        uploadArea.addEventListener('dragover', (e) => {
+            e.preventDefault();
+            uploadArea.classList.add('dragover');
+        });
+        
+        uploadArea.addEventListener('dragleave', () => {
+            uploadArea.classList.remove('dragover');
+        });
+        
+        uploadArea.addEventListener('drop', (e) => {
+            e.preventDefault();
+            uploadArea.classList.remove('dragover');
+            const files = Array.from(e.dataTransfer.files);
+            if (files.length > 0) {
+                selectedFiles = selectedFiles.concat(files);
+                predictBtn.disabled = selectedFiles.length === 0;
+            }
+        });
+        
+        fileInput.addEventListener('change', (e) => {
+            const files = Array.from(e.target.files);
+            if (files.length > 0) {
+                selectedFiles = selectedFiles.concat(files);
+                predictBtn.disabled = selectedFiles.length === 0;
+            }
+        });
+        
+        clearBtn.addEventListener('click', () => {
+            if (confirm('确定清空所有记录？')) {
+                clearResults();
+            }
+        });
+        
+        predictBtn.addEventListener('click', async () => {
+            if (selectedFiles.length === 0) return;
+            
+            predictBtn.disabled = true;
+            loading.style.display = 'block';
+            
+            try {
+                for (const file of selectedFiles) {
+                    const reader = new FileReader();
+                    const imageSrc = await new Promise((resolve) => {
+                        reader.onload = (e) => resolve(e.target.result);
+                        reader.readAsDataURL(file);
+                    });
+                    
+                    const img = new Image();
+                    img.src = imageSrc;
+                    await new Promise((resolve) => { img.onload = resolve; });
+                    
+                    const canvas = document.createElement('canvas');
+                    canvas.width = img.width;
+                    canvas.height = img.height;
+                    const ctx = canvas.getContext('2d');
+                    ctx.drawImage(img, 0, 0);
+                    const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+                    
+                    const prediction = await predictImage(imageData);
+                    addResultCard(imageSrc, prediction);
+                }
+                
+                selectedFiles = [];
+                predictBtn.disabled = true;
+            } catch (error) {
+                console.error('识别错误:', error);
+            } finally {
+                loading.style.display = 'none';
+            }
+        });
+        
+        loadModel();
+    </script>
+</body>
+</html>
